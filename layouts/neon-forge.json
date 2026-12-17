@@ -1,0 +1,108 @@
+{
+  "id": "root",
+  "type": "column",
+  "titlebar": "none",
+  "traffic_lights": [
+    16,
+    18
+  ],
+  "theme": "graphite",
+  "font_size": 14,
+  "colors": {
+    "background": "#060910",
+    "surface": "#080610",
+    "raised": "#19183d",
+    "hover": "#18142b",
+    "border": "#393052",
+    "accent": "#00ffff",
+    "foreground": "#f4f7ff",
+    "terminal_foreground": "#f4f7ff",
+    "muted": "#c6c6e2",
+    "dim": "#9e9aba",
+    "selection": "#241442"
+  },
+  "background": "#060910",
+  "gap": 1,
+  "children": [
+    {
+      "id": "tabs",
+      "type": "block",
+      "content": {
+        "mod": "neon-forge",
+        "props": {
+          "part": "bar"
+        }
+      },
+      "size": {
+        "px": 42
+      },
+      "window_drag": true
+    },
+    {
+      "id": "body",
+      "type": "row",
+      "gap": 1,
+      "children": [
+        {
+          "id": "sidebar",
+          "type": "block",
+          "content": {
+            "mod": "neon-forge",
+            "props": {
+              "part": "sidebar"
+            }
+          },
+          "size": {
+            "px": 270
+          }
+        },
+        {
+          "id": "view",
+          "type": "stack",
+          "children": [
+            {
+              "id": "main",
+              "type": "block",
+              "content": {
+                "tab": "active",
+                "pane": {
+                  "header": {
+                    "content": {
+                      "mod": "neon-forge",
+                      "props": {
+                        "part": "header"
+                      }
+                    },
+                    "height": 30
+                  },
+                  "background": "#080610",
+                  "border": {
+                    "width": 1,
+                    "color": "#393052"
+                  },
+                  "focus": {
+                    "width": 1,
+                    "color": "#00ffff"
+                  },
+                  "gap": 5,
+                  "radius": 0,
+                  "lone": true
+                }
+              }
+            },
+            {
+              "id": "diff",
+              "type": "block",
+              "content": {
+                "mod": "neon-forge",
+                "props": {
+                  "part": "diff"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

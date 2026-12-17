@@ -1,0 +1,39 @@
+# Neon Forge
+
+A terminal-first [Herdr](https://herdr.dev/) layout for working across agents, shells and code reviews. Scan the workspace tree, switch between Tile, Master and Focus, then inspect a syntax-highlighted Git diff without leaving the window.
+
+![Neon Forge with a search task, contract tests and a development server](preview.png)
+
+The preview uses fictional tasks and terminal output in a native Herdr demo window. Your own spaces, tabs and attached panes supply the live data. No demo projects, agents or servers are installed.
+
+## Install
+
+Tested for layout loading on macOS with Herdr 0.1.21. Review [the recipe](RECIPE.md) and the mod before installing. From the extracted package root, use the following commands with Herdr running. They stop if either destination exists. For a custom Herdr home, export HERDR_APP_HOME first.
+
+```sh
+(
+  set -eu
+  dest="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
+  test -d "$dest/layouts" && test -d "$dest/mods" || { echo "Check your Herdr home"; exit 1; }
+  for target in "$dest/layouts/neon-forge.json" "$dest/mods/neon-forge"; do
+    if [ -e "$target" ] || [ -L "$target" ]; then echo "Already exists: $target"; exit 1; fi
+  done
+  herdr-app check "$PWD/mods/neon-forge"
+  cp -R mods/neon-forge "$dest/mods/"
+  cp layouts/neon-forge.json "$dest/layouts/"
+  herdr-app do layout.switch '{"name":"neon-forge"}'
+  herdr-app status
+)
+```
+
+Use Ctrl+Shift+L to cycle back to your previous layout. After switching away, remove only the two copied items to uninstall.
+
+## Controls and access
+
+- Click the brand to toggle the tree. Use + Space and + Tab to open native sessions. Use Herdr's split shortcuts to make panes before arranging them.
+- Tile and Master temporarily park and reattach local terminals. Keep the tab active until the operation finishes. Focus toggles zoom. Recover appears if a reattachment is pending.
+- Diff → Refresh files invokes local Git on demand. Choose a path to compare tracked changes under the focused directory with HEAD. Back returns to terminals.
+- The mod makes no network requests, reads no transcripts and installs no keybindings. It uses Herdr's session metadata and Git output. Git runs with your local environment. Use trusted repositories.
+- This portable edition omits private workspace tooling, service discovery, deployment integrations and automated agent dispatch. TTY denotes an attached non-agent terminal, including a running development server.
+
+Syntax highlighting uses PrismJS 1.30.0. The MIT notice is preserved in [prism.js](mods/neon-forge/prism.js).
