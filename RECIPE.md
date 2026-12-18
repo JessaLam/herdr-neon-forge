@@ -20,7 +20,7 @@ Tile alternates split directions. Master keeps the first pane on the left and st
 
 Use the graphite theme with inline colors. The root column contains tabs and a body row. Body contains sidebar and the view stack, with main first and diff second. Main displays the active tab with a custom pane header. All four block roles use the neon-forge mod with part set to bar, sidebar, header or diff. The host supplies pane identity for headers. No shipped mod or additional artwork is required.
 
-Use gpui-kit and gpui-base flex views. Read spaces, panes, focused, props, settings and theme. Use run with space.new, space.select, tab.new, tab.select, tab.close, layout.select, layout.toggle, pane.focus, pane.zoom, pane.rename, terminal.park and terminal.keep. Use notify for failures. Use exec for local git diff, then pair old and new lines, highlight each side with bundled PrismJS and wrap them together.
+Use gpui-kit and gpui-base flex views. Read spaces, panes, focused, props, settings and theme. Use shared and setShared to restore a hidden active tab from the sidebar. Use run with space.new, space.select, tab.new, tab.select, layout.select, layout.toggle, pane.focus, pane.zoom, pane.rename, terminal.park and terminal.keep. Use notify for failures. Use exec for local git diff, then pair old and new lines, highlight each side with bundled PrismJS and wrap them together.
 
 ## Watch out
 
@@ -31,7 +31,7 @@ Git needs a committed HEAD. Untracked files are excluded. Binary and mode-only c
 ## Done when
 
 1. Check the mod, switch to Neon Forge and verify Herdr reports no layout errors.
-2. Create two tabs, visit a tab in another space through the tree and return using the top bar. Check for duplicate tabs and toggle the sidebar twice.
+2. Create two tabs, visit a tab in another space through the tree and return using the top bar. Click × to hide a tab without closing its terminal. Select the pane in the sidebar to restore the tab. Repeat for the last visible tab and check for duplicates.
 3. Split a local tab into three terminals. Choose Master, Tile, Focus and Restore. Confirm all three terminal processes remain available.
 4. Change a tracked source file, refresh Diff and select its path. Confirm deleted and added lines appear in separate columns and Back returns to the tab.
 5. Switch to the prior layout and verify its own configuration is untouched.

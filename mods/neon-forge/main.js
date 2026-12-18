@@ -1,24 +1,31 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, props, run, notify, exec, settings, theme } from "herdr";
+import { spaces, panes, focused, props, run, notify, exec, settings, theme, shared, setShared } from "herdr";
 import { highlightPairs } from "./syntax.js";
 
 const cyan="#00ffff", pink="#ff399d", violet="#c180ff", white="#f4f7ff", dim="#aba9cc";
 const ink={working:"#39ff14",blocked:"#ffb454",done:"#7aa2ff",idle:dim};
 const label={working:"Working",blocked:"Needs you",done:"Done",idle:"Idle"};
 // 每个 Space 都有自己的活动标签. 只把当前 Space 的选中项标记为全局焦点.
-function globalTabs(all, order, known) {
+function globalTabs(all, order, known, hiddenActive) {
   const tabs = new Map();
   for (const s of all) for (const tab of s.tabs) {
     tabs.set(tab.id, { ...tab, owner: s.id, active: s.active && tab.active });
   }
   const ids = new Set(order.filter(id => tabs.has(id)));
   for (const tab of tabs.values()) {
+    if (tab.active && tab.id === hiddenActive) continue;
     if (tab.active || (known ? !known.has(tab.id) : all.some(s => s.active && s.id === tab.owner))) ids.add(tab.id);
   }
   return { shown: Array.from(ids, id => tabs.get(id)), known: new Set(tabs.keys()) };
 }
 const select=child=>run("layout.select",{stack:"view",child});
+const hiddenKey="neon-forge.hidden-active-tab";
+function revealTab(id) {
+  if(shared(hiddenKey)===id)setShared(hiddenKey,null);
+  select("main");
+  run("tab.select",{id});
+}
 const txt=(value,color)=>div().flex_none().text_color(color).child(value);
 const name=(value,color)=>div().flex_1().min_w(0).truncate().text_color(color).child(value);
 const base=el=>el.size_full().font_family("Menlo").text_size(13).text_color(white).bg("#080610");
@@ -283,7 +290,9 @@ export default class Forge extends View {
   bar(){
     const f=focused(), ps=panes(), list=ps.filter(p=>p.tab===f?.tab);
     const all=spaces(), active=all.find(s=>s.active);
-    const {shown,known}=globalTabs(all,this.order,this.knownTabs);
+    if(this.hiddenActive && (active?.tabs.find(t=>t.active)?.id!==this.hiddenActive ||
+      shared(hiddenKey)!==this.hiddenActive)) this.hiddenActive=null;
+    const {shown,known}=globalTabs(all,this.order,this.knownTabs,this.hiddenActive);
     this.knownTabs=known;
     this.order=shown.map(tab=>tab.id);
     const index=shown.findIndex(tab=>tab.active);
@@ -304,9 +313,17 @@ export default class Forge extends View {
         .child(h_flex().id("select-"+tab.id).flex_1().min_w(0).h_full().items_center().pl(8).gap(7)
           .cursor_pointer().hover(e=>e.bg("#241442")).tooltip([owner.name,owner.branch,title].filter(Boolean).join(" / "))
           .role("button").accessibility_label(title).on_mouse_down("left",(_,cx)=>cx.stop_propagation())
-          .on_click(()=>{select("main");run("tab.select",{id:tab.id});})
+          .on_click(()=>revealTab(tab.id))
           .child(txt(String(i+1),tab.active?cyan:violet).text_size(11)).child(name(title,color)))
-        .child(button("close-"+tab.id,"×",()=>run("tab.close",{id:tab.id}),color)));
+        .child(button("hide-"+tab.id,"×",cx=>{
+          this.order=this.order.filter(id=>id!==tab.id);
+          if(tab.active){
+            this.hiddenActive=tab.id;
+            this.visibleId=null;
+            setShared(hiddenKey,tab.id);
+          }
+          cx.notify();
+        },color).accessibility_label("Hide tab").tooltip("Hide tab and keep session running")));
     });
     const controls=base(h_flex()).items_center().pl(86).pr(8).gap(4)
       .child(button("side",">_ NEON FORGE",()=>run("layout.toggle",{id:"sidebar"}),cyan))
@@ -347,7 +364,7 @@ export default class Forge extends View {
         if(hasTab){
           list.child(h_flex().id("t-"+tab.id).h(29).flex_none().pl(14).items_center().gap(8)
             .cursor_pointer().hover(e=>e.bg("#18142b")).on_click(()=>{
-              select("main");run("tab.select",{id:tab.id});
+              revealTab(tab.id);
             }).child(txt(offset===s.tabs.length-1?"└─":"├─",dim)).child(txt("◇",violet))
             .child(name(tab.named?tab.name:"Tab "+(offset+1),s.active&&tab.active?white:dim)));
         }
@@ -356,7 +373,7 @@ export default class Forge extends View {
           list.child(h_flex().id("p-"+p.pane).h(32).flex_none().items_center().gap(8).pl(hasTab?30:6).pr(6)
             .border_l(2).border_color(on?cyan:"#080610").bg(on?"#19183d":"#080610")
             .cursor_pointer().hover(e=>e.bg("#241442")).on_click(()=>{
-              select("main");run("tab.select",{id:tab.id});run("pane.focus",{pane:p.pane});
+              revealTab(tab.id);run("pane.focus",{pane:p.pane});
             }).child(txt(i===rows.length-1?" └":" ├","#8781aa"))
             .child(txt(p.status?"◈":p.mod?"▤":">_",p.status?cyan:violet))
             .child(name(p.name||p.title||p.app||p.mod||"Terminal",on?cyan:white))

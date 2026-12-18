@@ -4,7 +4,7 @@ A terminal-first [Herdr](https://herdr.dev/) layout for working across agents, s
 
 ![Neon Forge with a search task, contract tests and a development server](preview.png)
 
-顶部标签栏会保留当前 Space 的标签, 并按访问顺序追加其他 Space 的标签. 点击标签回到原分屏, 横向滚动查看更多. 关闭按钮调用 Herdr 原生关闭操作. 切换布局或重新加载后会重新建立标签列表.
+顶部标签栏会保留当前 Space 的标签, 并按访问顺序追加其他 Space 的标签. 点击标签回到原分屏, 横向滚动查看更多. 点击顶部 × 只隐藏标签, 终端和 Agent 继续运行. 在侧栏点击对应标签或分屏即可恢复. 切换布局或重新加载后会重新建立标签列表.
 
 The preview shows the earlier toolbar and uses fictional tasks and terminal output in a native Herdr demo window. Your own spaces, tabs and attached panes supply the live data. No demo projects, agents or servers are installed.
 
