@@ -1,7 +1,8 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, props, run, notify, exec, settings, theme, shared, setShared } from "herdr";
+import { spaces, panes, terminals, hc, focused, props, run, notify, exec, settings, theme, shared, setShared } from "herdr";
 import { highlightPairs } from "./syntax.js";
+import { tagged, sameTask, taskGroups, listening } from "./tasks.js";
 
 const cyan="#00ffff", pink="#ff399d", violet="#c180ff", white="#f4f7ff", dim="#aba9cc";
 const ink={working:"#39ff14",blocked:"#ffb454",done:"#7aa2ff",idle:dim};
@@ -159,7 +160,7 @@ function visualRows(pairs, limit) {
   return result;
 }
 export default class Forge extends View {
-  init(){
+  init(_props,cx){
     this.modes=new Map();
     this.detached=new Map();
     this.fold=new Set();
@@ -167,6 +168,11 @@ export default class Forge extends View {
     this.tabScroll=ScrollHandle.new();
     this.width=900;
     this.request=0;
+    this.listeners=new Map();
+    if(props()?.part==="sidebar"){
+      this.refreshPorts(cx);
+      cx.timer.every(15000,cx=>this.refreshPorts(cx));
+    }
   }
 
   arrange(mode, cx, restore = null) {
@@ -340,13 +346,84 @@ export default class Forge extends View {
     }
     return controls.child(button("diff","Diff",()=>select("diff"),pink));
   }
+  async inspectTask(t){
+    const r=await hc(["get",t.address,"--json"]);
+    if(r.code!==0)throw Error(r.stderr.trim()||"hc get exited "+r.code);
+    const current=JSON.parse(r.stdout);
+    if(!sameTask(t,current) || !current.pid || !current.created_ms)
+      throw Error("Terminal identity changed: "+t.address);
+    return current;
+  }
+  refreshPorts(cx){
+    if(this.scanningPorts)return;
+    const tasks=tagged(terminals());
+    if(!tasks.length){this.listeners.clear();return;}
+    this.scanningPorts=true;
+    cx.spawn(async cx=>{
+      const errors=new Map();
+      try{
+        const live=[];
+        for(const t of tasks){
+          try{
+            const {address,pid,created_ms,labels,cwd}=await this.inspectTask(t);
+            live.push({address,pid,created_ms,labels,cwd});
+          }catch(e){errors.set(t.address,String(e));}
+        }
+        const [ps,ls]=await Promise.all([
+          exec("ps",["-axo","pid=,ppid="],{timeout:3000}),
+          exec("lsof",["-nP","-iTCP","-sTCP:LISTEN","-Fpn"],{timeout:3000})
+        ]);
+        if(ps.code!==0)throw Error(ps.stderr.trim()||"ps exited "+ps.code);
+        if(ls.code!==0 && !(ls.code===1 && !ls.stderr && !ls.stdout))
+          throw Error(ls.stderr.trim()||"lsof exited "+ls.code);
+        this.listeners=listening(live,ps.stdout,ls.stdout);
+      }catch(e){
+        this.listeners.clear();
+        for(const t of tasks)if(!errors.has(t.address))errors.set(t.address,String(e));
+      }finally{
+        this.portErrors=errors;
+        this.scanningPorts=false;
+        cx.notify();
+      }
+    });
+  }
+  openTask(t,space,cx){
+    cx.spawn(async ()=>{
+      try{
+        await this.inspectTask(t);
+        const pane=panes().find(p=>p.terminal===t.address);
+        if(pane){revealTab(pane.tab);run("pane.focus",{pane:pane.pane});return;}
+        const local=spaces().find(s=>!s.machine && (space?s.id===space.id:s.active));
+        if(!local)throw Error("Select a local space first.");
+        if(!local.active)run("space.select",{id:local.id});
+        select("main");
+        run("terminal.keep",{terminal:t.address,place:"tab"});
+      }catch(e){notify({title:"Task terminal",body:String(e),level:"warning"});}
+    });
+  }
+  taskRow(t,space,pane){
+    const info=this.listeners.get(t.address);
+    const current=info && sameTask(t,info.term)?info:null;
+    const ports=current?.ports.map(port=>":"+port).join(" ");
+    const title=t.labels.channel||t.cwd?.split("/").pop()||t.name||t.address;
+    const error=this.portErrors?.get(t.address);
+    return h_flex().id("task-"+t.address).h(32).flex_none().items_center().gap(8).pl(14).pr(6)
+      .bg(pane?.focused?"#19183d":"#080610").cursor_pointer().hover(e=>e.bg("#241442"))
+      .role("button").accessibility_label(title).tooltip([title,t.labels.task,t.address,t.cwd,ports,error].filter(Boolean).join(" / "))
+      .on_click((_,cx)=>this.openTask(current?.term??t,space,cx))
+      .child(txt(">_",violet)).child(name(title,pane?.focused?cyan:white))
+      .child(txt(error?"Unknown":ports||"TTY",error?pink:ports?cyan:dim).text_size(11));
+  }
   sidebar(){
-    const all=panes(), f=focused();
+    const all=panes(), f=focused(), places=spaces();
+    const tasks=tagged(terminals());
+    const byAddress=new Map(tasks.map(t=>[t.address,t]));
+    const groups=taskGroups(tasks,places,all);
     const root=base(v_flex()).px(9).pt(10).gap(4);
     root.child(h_flex().items_center().px(6).child(name("WORKSPACES",dim))
       .child(button("space","+ Space",()=>run("space.new"),cyan)));
     const list=v_flex().id("tree").flex_1().min_h(0).overflow_y_scroll();
-    for(const s of spaces()){
+    for(const s of places){
       const folded=this.fold.has(s.id);
       list.child(h_flex().id("s-"+s.id).h(40).flex_none().gap(8).items_center().px(6)
         .border_t(1).border_color("#393052").cursor_pointer().hover(e=>e.bg("#18142b"))
@@ -369,6 +446,8 @@ export default class Forge extends View {
             .child(name(tab.named?tab.name:"Tab "+(offset+1),s.active&&tab.active?white:dim)));
         }
         rows.forEach((p,i)=>{
+          const task=byAddress.get(p.terminal);
+          if(task && !p.status){list.child(this.taskRow(task,s,p));return;}
           const on=p.pane===f?.pane;
           list.child(h_flex().id("p-"+p.pane).h(32).flex_none().items_center().gap(8).pl(hasTab?30:6).pr(6)
             .border_l(2).border_color(on?cyan:"#080610").bg(on?"#19183d":"#080610")
@@ -380,6 +459,12 @@ export default class Forge extends View {
             .child(txt(label[p.status]||p.mod||"TTY",ink[p.status]||dim).text_size(11)));
         });
       }
+      for(const t of groups.get(s.id)??[])list.child(this.taskRow(t,s));
+    }
+    for(const [key,rows] of groups){
+      if(!key.startsWith("task:"))continue;
+      list.child(h_flex().h(32).flex_none().items_center().px(6).child(name(rows[0].labels.task,violet)));
+      for(const t of rows)list.child(this.taskRow(t,null));
     }
     return root.child(list);
   }

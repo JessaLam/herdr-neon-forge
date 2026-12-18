@@ -36,6 +36,7 @@ Use Ctrl+Shift+L to cycle back to your previous layout. After switching away, re
 - Tile and Master temporarily park and reattach local terminals. Keep the tab active until the operation finishes. Focus toggles zoom. Recover appears if a reattachment is pending.
 - Diff → Refresh files invokes local Git on demand. Choose a path to compare tracked changes under the focused directory with HEAD. Back returns to terminals.
 - The mod makes no network requests, reads no transcripts and installs no keybindings. It uses Herdr's session metadata and Git output. Git runs with your local environment. Use trusted repositories.
-- This portable edition omits private workspace tooling, service discovery, deployment integrations and automated agent dispatch. TTY denotes an attached non-agent terminal, including a running development server.
+- 本机终端带有 `agent` 和 `task` 标签时, 侧栏按 Space 或任务分组. `channel` 可选, 缺省时显示目录名. 点击可进入原终端. 未挂接且没有明确 Space 的终端会在当前本机 Space 打开.
+- 存在任务终端时, 侧栏每 15 秒用 `hc get`, `ps` 和 `lsof` 核对进程身份和 TCP 监听端口. TTY 表示终端, Unknown 表示检查失败, 悬停可查看原因. 不管理服务启停.
 
 Syntax highlighting uses PrismJS 1.30.0. The MIT notice is preserved in [prism.js](mods/neon-forge/prism.js).
