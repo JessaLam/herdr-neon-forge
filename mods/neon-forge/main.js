@@ -1,12 +1,23 @@
 import { View, div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, props, run, notify, exec, settings, theme } from "herdr";
 import { highlightPairs } from "./syntax.js";
 
 const cyan="#00ffff", pink="#ff399d", violet="#c180ff", white="#f4f7ff", dim="#aba9cc";
 const ink={working:"#39ff14",blocked:"#ffb454",done:"#7aa2ff",idle:dim};
 const label={working:"Working",blocked:"Needs you",done:"Done",idle:"Idle"};
-const mark={working:"*",blocked:"!",done:"+",idle:"~"};
+// 每个 Space 都有自己的活动标签. 只把当前 Space 的选中项标记为全局焦点.
+function globalTabs(all, order, known) {
+  const tabs = new Map();
+  for (const s of all) for (const tab of s.tabs) {
+    tabs.set(tab.id, { ...tab, owner: s.id, active: s.active && tab.active });
+  }
+  const ids = new Set(order.filter(id => tabs.has(id)));
+  for (const tab of tabs.values()) {
+    if (tab.active || (known ? !known.has(tab.id) : all.some(s => s.active && s.id === tab.owner))) ids.add(tab.id);
+  }
+  return { shown: Array.from(ids, id => tabs.get(id)), known: new Set(tabs.keys()) };
+}
 const select=child=>run("layout.select",{stack:"view",child});
 const txt=(value,color)=>div().flex_none().text_color(color).child(value);
 const name=(value,color)=>div().flex_1().min_w(0).truncate().text_color(color).child(value);
@@ -145,6 +156,8 @@ export default class Forge extends View {
     this.modes=new Map();
     this.detached=new Map();
     this.fold=new Set();
+    this.order=[];
+    this.tabScroll=ScrollHandle.new();
     this.width=900;
     this.request=0;
   }
@@ -268,11 +281,36 @@ export default class Forge extends View {
       .child(div().w(1).h_full().flex_none().bg(t.border)).child(cell(right));
   }
   bar(){
-    const f=focused(), list=panes().filter(p=>p.tab===f?.tab);
-    const active=spaces().find(s=>s.active);
+    const f=focused(), ps=panes(), list=ps.filter(p=>p.tab===f?.tab);
+    const all=spaces(), active=all.find(s=>s.active);
+    const {shown,known}=globalTabs(all,this.order,this.knownTabs);
+    this.knownTabs=known;
+    this.order=shown.map(tab=>tab.id);
+    const index=shown.findIndex(tab=>tab.active);
+    if(index>=0 && (index!==this.visibleIndex || shown[index].id!==this.visibleId)){
+      this.tabScroll.scroll_to_item(index);
+      this.visibleIndex=index;
+      this.visibleId=shown[index].id;
+    }
+    const strip=h_flex().id("global-tabs").flex_1().min_w(0).h_full().items_center()
+      .overflow_x_scroll().track_scroll(this.tabScroll);
+    shown.forEach((tab,i)=>{
+      const owner=all.find(s=>s.id===tab.owner);
+      const lead=ps.find(p=>p.tab===tab.id && p.status) || ps.find(p=>p.tab===tab.id);
+      const title=tab.named?tab.name:lead?.name||lead?.title||lead?.app||lead?.mod||owner.name;
+      const color=tab.active?cyan:dim;
+      strip.child(h_flex().id("global-"+tab.id).w(172).h(36).flex_none().items_center()
+        .border_b(2).border_color(tab.active?cyan:"#393052").bg(tab.active?"#19183d":"#080610")
+        .child(h_flex().id("select-"+tab.id).flex_1().min_w(0).h_full().items_center().pl(8).gap(7)
+          .cursor_pointer().hover(e=>e.bg("#241442")).tooltip([owner.name,owner.branch,title].filter(Boolean).join(" / "))
+          .role("button").accessibility_label(title).on_mouse_down("left",(_,cx)=>cx.stop_propagation())
+          .on_click(()=>{select("main");run("tab.select",{id:tab.id});})
+          .child(txt(String(i+1),tab.active?cyan:violet).text_size(11)).child(name(title,color)))
+        .child(button("close-"+tab.id,"×",()=>run("tab.close",{id:tab.id}),color)));
+    });
     const controls=base(h_flex()).items_center().pl(86).pr(8).gap(4)
       .child(button("side",">_ NEON FORGE",()=>run("layout.toggle",{id:"sidebar"}),cyan))
-      .child(name(active?.branch || active?.name || "",violet))
+      .child(strip)
       .child(button("new","+ Tab",()=>{select("main");run(active?"tab.new":"space.new");},white));
     const missing=this.detached.get(f?.tab);
     if(missing) controls.child(button("recover","Recover",cx=>this.arrange("tile",cx,missing),pink));
@@ -299,24 +337,26 @@ export default class Forge extends View {
           if(s.active||folded) folded?this.fold.delete(s.id):this.fold.add(s.id);
           if(!s.active) run("space.select",{id:s.id});
           select("main");cx.notify();
-        }).child(txt("["+(mark[s.status]||" ")+"]",s.active?cyan:pink))
-        .child(name(s.name,s.active?cyan:white)).child(txt(folded?"+":"−",dim)));
+        }).child(txt(folded?"›":"⌄",dim)).child(txt("◇",cyan))
+        .child(name(s.name,s.active?cyan:white).font_weight(600))
+        .child(div().size(6).rounded_full().flex_none().bg(ink[s.status]||dim)));
       if(folded) continue;
-      for(const tab of s.tabs){
+      for(const [offset,tab] of s.tabs.entries()){
         const rows=all.filter(p=>p.tab===tab.id);
-        if(tab.named||!rows.length||s.tabs.length>1){
+        const hasTab=tab.named||!rows.length||s.tabs.length>1;
+        if(hasTab){
           list.child(h_flex().id("t-"+tab.id).h(29).flex_none().pl(14).items_center().gap(8)
             .cursor_pointer().hover(e=>e.bg("#18142b")).on_click(()=>{
-              run("space.select",{id:s.id});run("tab.select",{id:tab.id});select("main");
-            }).child(txt(String(tab.index).padStart(2,"0"),violet))
-            .child(name(tab.named?tab.name:"Tab "+tab.index,s.active&&tab.active?white:dim)));
+              select("main");run("tab.select",{id:tab.id});
+            }).child(txt(offset===s.tabs.length-1?"└─":"├─",dim)).child(txt("◇",violet))
+            .child(name(tab.named?tab.name:"Tab "+(offset+1),s.active&&tab.active?white:dim)));
         }
         rows.forEach((p,i)=>{
           const on=p.pane===f?.pane;
-          list.child(h_flex().id("p-"+p.pane).h(32).flex_none().items_center().gap(8).px(6)
+          list.child(h_flex().id("p-"+p.pane).h(32).flex_none().items_center().gap(8).pl(hasTab?30:6).pr(6)
             .border_l(2).border_color(on?cyan:"#080610").bg(on?"#19183d":"#080610")
             .cursor_pointer().hover(e=>e.bg("#241442")).on_click(()=>{
-              select("main");run("pane.focus",{pane:p.pane});
+              select("main");run("tab.select",{id:tab.id});run("pane.focus",{pane:p.pane});
             }).child(txt(i===rows.length-1?" └":" ├","#8781aa"))
             .child(txt(p.status?"◈":p.mod?"▤":">_",p.status?cyan:violet))
             .child(name(p.name||p.title||p.app||p.mod||"Terminal",on?cyan:white))
