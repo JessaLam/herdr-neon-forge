@@ -32,11 +32,12 @@ Use Ctrl+Shift+L to cycle back to your previous layout. After switching away, re
 
 ## Controls and access
 
-- Click the brand to toggle the tree. Use + Space and + Tab to open native sessions. Use Herdr's split shortcuts to make panes before arranging them.
+- 点击品牌名称切换侧栏. 使用侧栏的 + 新建 Space, 使用顶部的 + 新建标签. 可先用 Herdr 分屏快捷键添加窗格, 再调整布局.
 - Tile and Master temporarily park and reattach local terminals. Keep the tab active until the operation finishes. Focus toggles zoom. Recover appears if a reattachment is pending.
 - Diff → Refresh files invokes local Git on demand. Choose a path to compare tracked changes under the focused directory with HEAD. Back returns to terminals.
 - The mod makes no network requests, reads no transcripts and installs no keybindings. It uses Herdr's session metadata and Git output. Git runs with your local environment. Use trusted repositories.
 - 本机终端带有 `agent` 和 `task` 标签时, 侧栏按 Space 或任务分组. `channel` 可选, 缺省时显示目录名. 点击可进入原终端. 未挂接且没有明确 Space 的终端会在当前本机 Space 打开.
-- 存在任务终端时, 侧栏每 15 秒用 `hc get`, `ps` 和 `lsof` 核对进程身份和 TCP 监听端口. TTY 表示终端, Unknown 表示检查失败, 悬停可查看原因. 不管理服务启停.
+- Active 显示当前 Space, 正在执行或待处理的 Space 和本次加载后 24 小时内访问过的 Space. All 恢复全部. 切换不关闭终端, 无明确归属的任务单独列出. 使用 + 新建 Space.
+- 每 15 秒通过 `hc get` 和 `ps` 核对已标记任务的进程树. 有本机 Space 目录或已标记任务时, 使用 `lsof` 检查 TCP 监听. 其他本机监听进程按最长匹配的 Space 目录只读展示, 不接管进程. 同目录匹配多个 Space 时不归组. 端口仅代表正在监听. TTY 表示终端, Unknown 表示检查失败, 悬停可查看原因.
 
 Syntax highlighting uses PrismJS 1.30.0. The MIT notice is preserved in [prism.js](mods/neon-forge/prism.js).

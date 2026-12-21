@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, terminals, hc, focused, props, run, notify, exec, settings, theme, shared, setShared } from "herdr";
 import { highlightPairs } from "./syntax.js";
-import { tagged, sameTask, taskGroups, listening } from "./tasks.js";
+import { tagged, sameTask, taskGroups, listening, activeSpaces, directoryPorts } from "./tasks.js";
 
 const cyan="#00ffff", pink="#ff399d", violet="#c180ff", white="#f4f7ff", dim="#aba9cc";
 const ink={working:"#39ff14",blocked:"#ffb454",done:"#7aa2ff",idle:dim};
@@ -169,7 +169,19 @@ export default class Forge extends View {
     this.width=900;
     this.request=0;
     this.listeners=new Map();
+    this.external=new Map();
+    this.visits=new Map();
     if(props()?.part==="sidebar"){
+      this.scopeFocus=cx.focus_handle();
+      const remember=cx=>{
+        const current=spaces().find(s=>s.active)?.id;
+        if(this.lastSpace===current)return;
+        if(this.lastSpace)this.visits.set(this.lastSpace,Date.now());
+        this.lastSpace=current;
+        cx.notify();
+      };
+      remember(cx);
+      cx.timer.every(1000,remember);
       this.refreshPorts(cx);
       cx.timer.every(15000,cx=>this.refreshPorts(cx));
     }
@@ -357,10 +369,13 @@ export default class Forge extends View {
   refreshPorts(cx){
     if(this.scanningPorts)return;
     const tasks=tagged(terminals());
-    if(!tasks.length){this.listeners.clear();return;}
+    const local=spaces().filter(s=>!s.machine && s.folder?.startsWith("/") && s.folder!=="/");
+    if(!tasks.length&&!local.length){this.listeners.clear();this.external.clear();this.scanError=null;return;}
     this.scanningPorts=true;
     cx.spawn(async cx=>{
       const errors=new Map();
+      this.scanError=null;
+      this.external.clear();
       try{
         const live=[];
         for(const t of tasks){
@@ -370,14 +385,24 @@ export default class Forge extends View {
           }catch(e){errors.set(t.address,String(e));}
         }
         const [ps,ls]=await Promise.all([
-          exec("ps",["-axo","pid=,ppid="],{timeout:3000}),
-          exec("lsof",["-nP","-iTCP","-sTCP:LISTEN","-Fpn"],{timeout:3000})
+          live.length?exec("ps",["-axo","pid=,ppid="],{timeout:3000}):{code:0,stdout:""},
+          exec("lsof",["-nP","-iTCP","-sTCP:LISTEN","-Fpcn"],{timeout:3000})
         ]);
         if(ps.code!==0)throw Error(ps.stderr.trim()||"ps exited "+ps.code);
         if(ls.code!==0 && !(ls.code===1 && !ls.stderr && !ls.stdout))
           throw Error(ls.stderr.trim()||"lsof exited "+ls.code);
-        this.listeners=listening(live,ps.stdout,ls.stdout);
+        const unowned=new Map();
+        this.listeners=listening(live,ps.stdout,ls.stdout,unowned);
+        if(local.length && unowned.size){
+          try{
+            const dirs=await exec("lsof",["-nP","-a","-p",[...unowned.keys()].join(","),"-d","cwd","-Fpcn"],{timeout:3000});
+            if(dirs.code!==0 && !(dirs.code===1&&!dirs.stderr))
+              throw Error(dirs.stderr.trim()||"lsof cwd exited "+dirs.code);
+            this.external=directoryPorts(local,unowned,dirs.stdout,this.listeners);
+          }catch(e){this.scanError=String(e);}
+        }
       }catch(e){
+        this.scanError=String(e);
         this.listeners.clear();
         for(const t of tasks)if(!errors.has(t.address))errors.set(t.address,String(e));
       }finally{
@@ -419,11 +444,20 @@ export default class Forge extends View {
     const tasks=tagged(terminals());
     const byAddress=new Map(tasks.map(t=>[t.address,t]));
     const groups=taskGroups(tasks,places,all);
-    const root=base(v_flex()).px(9).pt(10).gap(4);
-    root.child(h_flex().items_center().px(6).child(name("WORKSPACES",dim))
-      .child(button("space","+ Space",()=>run("space.new"),cyan)));
+    const scope=(all,cx)=>{this.showAll=all;cx.notify();};
+    const root=base(v_flex()).px(9).pt(10).gap(4).track_focus(this.scopeFocus)
+      .on_key_down((e,cx)=>{
+        if(!["left","right","enter","space"].includes(e.key))return;
+        cx.stop_propagation();
+        scope(e.key==="right"||e.key!=="left"&&!this.showAll,cx);
+      });
+    root.child(h_flex().items_center().px(4).child(name("WORKSPACES",dim))
+      .child(button("active","Active",cx=>scope(false,cx),this.showAll?dim:cyan))
+      .child(button("all","All",cx=>scope(true,cx),this.showAll?cyan:dim))
+      .child(button("space","+",()=>run("space.new"),cyan).tooltip("New Space")));
+    if(this.scanError)root.child(name(this.scanError,pink).flex_none().tooltip(this.scanError).text_size(11));
     const list=v_flex().id("tree").flex_1().min_h(0).overflow_y_scroll();
-    for(const s of places){
+    for(const s of this.showAll?places:activeSpaces(places,all,this.visits,Date.now())){
       const folded=this.fold.has(s.id);
       list.child(h_flex().id("s-"+s.id).h(40).flex_none().gap(8).items_center().px(6)
         .border_t(1).border_color("#393052").cursor_pointer().hover(e=>e.bg("#18142b"))
@@ -447,7 +481,10 @@ export default class Forge extends View {
         }
         rows.forEach((p,i)=>{
           const task=byAddress.get(p.terminal);
-          if(task && !p.status){list.child(this.taskRow(task,s,p));return;}
+          const info=this.listeners.get(p.terminal);
+          if(task && (!p.status || (info?.ports.length && sameTask(task,info.term)))){
+            list.child(this.taskRow(task,s,p));return;
+          }
           const on=p.pane===f?.pane;
           list.child(h_flex().id("p-"+p.pane).h(32).flex_none().items_center().gap(8).pl(hasTab?30:6).pr(6)
             .border_l(2).border_color(on?cyan:"#080610").bg(on?"#19183d":"#080610")
@@ -460,6 +497,12 @@ export default class Forge extends View {
         });
       }
       for(const t of groups.get(s.id)??[])list.child(this.taskRow(t,s));
+      for(const {folder,command,port} of this.external.get(s.id)??[]){
+        if(s.machine||s.folder!==folder)continue;
+        list.child(h_flex().h(29).flex_none().items_center().gap(8).pl(14).pr(6)
+          .tooltip(command+" / "+folder+" / TCP :"+port)
+          .child(txt("⚡︎",ink.working)).child(name(command,white)).child(txt(":"+port,cyan)));
+      }
     }
     for(const [key,rows] of groups){
       if(!key.startsWith("task:"))continue;
