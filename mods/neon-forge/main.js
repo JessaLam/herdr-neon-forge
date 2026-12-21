@@ -159,6 +159,25 @@ function visualRows(pairs, limit) {
   }
   return result;
 }
+function branchSummary(space,rows,roots){
+  const entries=new Map();
+  for(const {cwd,branch} of rows){
+    if(!branch)continue;
+    const git=!space.machine&&roots?.get(cwd);
+    const path=git?.root||cwd||"";
+    entries.set(JSON.stringify([path,branch]),{path,branch,linked:git?.linked,error:git?.error});
+  }
+  if(!entries.size&&space.branch)entries.set("",{path:"",branch:space.branch});
+  const items=[...entries.values()];
+  if(!items.length)return null;
+  const verified=items.every(item=>item.linked!=null);
+  const count=new Set(items.map(item=>item.path)).size;
+  const label=items.length===1?items[0].branch:
+    verified&&count===items.length?count+" worktrees":items.length+" branch entries";
+  return {label,linked:items.some(item=>item.linked),
+    tooltip:items.map(item=>[item.linked?"WT":"",item.path,item.branch,item.error].filter(Boolean).join("  ")).join("\n")};
+}
+
 export default class Forge extends View {
   init(_props,cx){
     this.modes=new Map();
@@ -172,6 +191,7 @@ export default class Forge extends View {
     this.external=new Map();
     this.visits=new Map();
     if(props()?.part==="sidebar"){
+      this.roots=new Map();
       this.scopeFocus=cx.focus_handle();
       const remember=cx=>{
         const current=spaces().find(s=>s.active)?.id;
@@ -182,6 +202,8 @@ export default class Forge extends View {
       };
       remember(cx);
       cx.timer.every(1000,remember);
+      this.refreshRoots(cx);
+      cx.timer.every(5000,cx=>this.refreshRoots(cx));
       this.refreshPorts(cx);
       cx.timer.every(15000,cx=>this.refreshPorts(cx));
     }
@@ -366,6 +388,33 @@ export default class Forge extends View {
       throw Error("Terminal identity changed: "+t.address);
     return current;
   }
+  refreshRoots(cx){
+    if(this.readingRoots)return;
+    const tabs=new Set(spaces().filter(s=>!s.machine).flatMap(s=>s.tabs.map(t=>t.id)));
+    const dirs=new Set(panes().filter(p=>tabs.has(p.tab)&&p.branch&&p.cwd?.startsWith("/")).map(p=>p.cwd));
+    for(const path of this.roots.keys())if(!dirs.has(path))this.roots.delete(path);
+    const pending=[...dirs].filter(path=>!this.roots.has(path));
+    if(!pending.length)return;
+    this.readingRoots=true;
+    cx.spawn(async cx=>{
+      try{
+        for(const cwd of pending){
+          try{
+            const result=await exec("git",["--no-optional-locks","rev-parse","--show-toplevel",
+              "--path-format=absolute","--git-dir","--git-common-dir"],{cwd,timeout:2500});
+            const parts=result.stdout.trimEnd().split("\n");
+            if(result.code!==0||parts.length!==3||!parts.every(p=>p.startsWith("/")))
+              throw Error(result.stderr?.trim()||"Git worktree unavailable");
+            const [root,dir,common]=parts;
+            this.roots.set(cwd,{root,linked:dir!==common});
+          }catch(e){
+            this.roots.set(cwd,{error:String(e)});
+          }
+        }
+      }finally{this.readingRoots=false;cx.notify();}
+    });
+  }
+
   refreshPorts(cx){
     if(this.scanningPorts)return;
     const tasks=tagged(terminals());
@@ -459,16 +508,20 @@ export default class Forge extends View {
     const list=v_flex().id("tree").flex_1().min_h(0).overflow_y_scroll();
     for(const s of this.showAll?places:activeSpaces(places,all,this.visits,Date.now())){
       const folded=this.fold.has(s.id);
+      const ids=new Set(s.tabs.map(tab=>tab.id));
+      const summary=branchSummary(s,all.filter(p=>ids.has(p.tab)),this.roots);
       list.child(h_flex().id("s-"+s.id).h(40).flex_none().gap(8).items_center().px(6)
         .border_t(1).border_color("#393052").cursor_pointer().hover(e=>e.bg("#18142b"))
         .on_click((_,cx)=>{
           if(s.active||folded) folded?this.fold.delete(s.id):this.fold.add(s.id);
           if(!s.active) run("space.select",{id:s.id});
           select("main");cx.notify();
-        }).child(txt(folded?"›":"⌄",dim)).child(txt("◇",cyan))
+        }).child(txt(folded?"›":"⌄",dim)).child(summary?.linked?txt("WT",violet):txt("⬡",cyan))
         .child(name(s.name,s.active?cyan:white).font_weight(600))
         .child(div().size(6).rounded_full().flex_none().bg(ink[s.status]||dim)));
       if(folded) continue;
+      if(summary)list.child(h_flex().h(20).flex_none().items_center().pl(36).pr(6)
+        .tooltip(summary.tooltip).child(name(summary.label,"#b6a2e2").text_size(12)));
       for(const [offset,tab] of s.tabs.entries()){
         const rows=all.filter(p=>p.tab===tab.id);
         const hasTab=tab.named||!rows.length||s.tabs.length>1;

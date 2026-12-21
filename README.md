@@ -32,6 +32,8 @@ Use Ctrl+Shift+L to cycle back to your previous layout. After switching away, re
 
 ## Controls and access
 
+- 展开 Space 查看终端分支. 紫色 WT 表示其中有本机 Git 已核实的关联工作树. 多个工作目录合并显示数量, 悬停查看路径和分支. 本机首次发现带分支的终端目录时使用只读 Git 查询, 远程只使用 Herdr 返回的信息.
+
 - 点击品牌名称切换侧栏. 使用侧栏的 + 新建 Space, 使用顶部的 + 新建标签. 可先用 Herdr 分屏快捷键添加窗格, 再调整布局.
 - Tile and Master temporarily park and reattach local terminals. Keep the tab active until the operation finishes. Focus toggles zoom. Recover appears if a reattachment is pending.
 - Diff → Refresh files invokes local Git on demand. Choose a path to compare tracked changes under the focused directory with HEAD. Back returns to terminals.

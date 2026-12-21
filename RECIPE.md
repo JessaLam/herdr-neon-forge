@@ -12,6 +12,8 @@ Use 13 px Menlo for chrome, 11 px status labels and 12 px patch text. Keep the t
 
 ## How it behaves
 
+展开 Space 后在标题下方显示 20 px 的分支行. 本机使用 git rev-parse 核对工作树根目录和 Git 公共目录, 同一工作树的多个终端合并显示分支. 仅对已核实有关联工作树的 Space 使用紫色 WT. 悬停查看各目录和分支, 折叠时隐藏摘要. 远程目录不调用本机 Git.
+
 Status dots use green #39ff14 for Working, amber #ffb454 for Needs you, blue #7aa2ff for Done and lavender #aba9cc for Idle. The space marker follows Herdr's aggregate status. Plain terminals have a prompt marker. Hover brightens rows. Click a space to select it, click the active space to fold or expand it, and click a tab or pane to navigate. The brand toggles the tree. Scroll long trees and patches vertically.
 
 Tile alternates split directions. Master keeps the first pane on the left and stacks the rest on the right. Focus zooms the focused pane and Restore reverses zoom. Recover reattaches missing terminals after an interrupted operation. Diff opens a snapshot viewer. Refresh files lists paths, clicking a path reads its patch and Back shows the terminals. Existing Herdr keybindings remain in effect. Ctrl+Shift+L cycles layouts.
