@@ -1,4 +1,4 @@
-// 只处理本机有明确任务标签的终端, 不读取会话正文或推断启动命令.
+// 只处理本机有明确任务标签的终端, 不读取会话正文.
 export function tagged(terms) {
   return terms.filter(t=>/^t[a-zA-Z0-9]+$/.test(t.address) && t.state==="live" &&
     t.labels?.agent && t.labels?.task);
@@ -11,6 +11,21 @@ export function sameTask(a,b) {
     (a.pid==null || a.pid===b.pid) && (a.created_ms==null || a.created_ms===b.created_ms);
 }
 
+// 查询结果只保留识别前台进程和展示所需的字段, 不缓存命令行参数.
+export function interactiveAgent(term){
+  const fg=term.foreground;
+  if(term.state!=="live"||term.parent||term.labels?.["wm.task"]||!term.labels?.agent||!term.labels.task||
+    !term.pid||!term.created_ms||!fg?.pid||!fg.cwd?.startsWith("/")||!Array.isArray(fg.argv)||
+    fg.argv[0]?.split("/").pop()!==fg.name)return null;
+  const excluded={
+    codex:["exec","e","review","app-server","mcp-server","mcp","login","logout","sandbox","apply"],
+    claude:["-p","--print","--sdk-url","mcp","auth"],
+    pi:["-p","--print","--mode","--export"]
+  }[fg.name];
+  if(!Array.isArray(excluded)||fg.argv.slice(1).some(arg=>excluded.includes(arg.split("=")[0])))return null;
+  return {pid:fg.pid,cwd:fg.cwd,app:fg.name,title:term.title||term.name||term.labels.task};
+}
+
 function localOwner(local,cwd){
   if(!cwd?.startsWith("/"))return null;
   const matches=local.filter(s=>s.folder?.startsWith("/") && s.folder!=="/" &&
@@ -18,10 +33,11 @@ function localOwner(local,cwd){
   return matches[0]?.folder===matches[1]?.folder?null:matches[0];
 }
 
-export function activeSpaces(places,panes,visits,now){
+export function activeSpaces(places,panes,visits,now,groups=new Map()){
   const busy=new Set(["working","blocked","monitoring","review"]);
   const tabs=new Set(panes.filter(p=>p.focused||busy.has(p.status)).map(p=>p.tab));
   return places.filter(s=>s.active||busy.has(s.status)||s.tabs.some(t=>tabs.has(t.id))||
+    groups.get(s.id)?.some(t=>t.interactive)||
     (visits.has(s.id)&&now-visits.get(s.id)<86400000));
 }
 
@@ -36,7 +52,8 @@ export function taskGroups(terms,spaces,panes) {
     const owner=local.find(s=>s.id===t.labels["herdr.space"]) ??
       local.find(s=>parent && s.tabs.some(tab=>tab.id===parent.tab));
     const matches=local.filter(s=>s.name===task || s.folder?.split("/").pop()===task);
-    const target=owner ?? (matches.length===1?matches[0]:localOwner(matches.length?matches:local,t.cwd));
+    const target=owner ?? (t.interactive ? localOwner(local,t.interactive.cwd) :
+      (matches.length===1?matches[0]:localOwner(matches.length?matches:local,t.cwd)));
     const key=target?.id ?? "task:"+task;
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(t);

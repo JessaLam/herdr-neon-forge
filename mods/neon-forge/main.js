@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, terminals, hc, focused, props, run, notify, exec, settings, theme, shared, setShared } from "herdr";
 import { highlightPairs } from "./syntax.js";
-import { tagged, sameTask, taskGroups, listening, activeSpaces, directoryPorts } from "./tasks.js";
+import { tagged, sameTask, taskGroups, listening, activeSpaces, directoryPorts, interactiveAgent } from "./tasks.js";
 
 const cyan="#00ffff", pink="#ff399d", violet="#c180ff", white="#f4f7ff", dim="#aba9cc";
 const ink={working:"#39ff14",blocked:"#ffb454",done:"#7aa2ff",idle:dim};
@@ -188,6 +188,7 @@ export default class Forge extends View {
     this.width=900;
     this.request=0;
     this.listeners=new Map();
+    this.agentSnapshots=new Map();
     this.external=new Map();
     this.visits=new Map();
     if(props()?.part==="sidebar"){
@@ -419,20 +420,24 @@ export default class Forge extends View {
     if(this.scanningPorts)return;
     const tasks=tagged(terminals());
     const local=spaces().filter(s=>!s.machine && s.folder?.startsWith("/") && s.folder!=="/");
-    if(!tasks.length&&!local.length){this.listeners.clear();this.external.clear();this.scanError=null;return;}
+    if(!tasks.length&&!local.length){this.agentSnapshots.clear();this.listeners.clear();this.external.clear();this.scanError=null;return;}
     this.scanningPorts=true;
     cx.spawn(async cx=>{
       const errors=new Map();
       this.scanError=null;
       this.external.clear();
       try{
-        const live=[];
+        const live=[], snapshots=new Map();
         for(const t of tasks){
           try{
-            const {address,pid,created_ms,labels,cwd}=await this.inspectTask(t);
+            const term=await this.inspectTask(t);
+            const {address,pid,created_ms,labels,cwd}=term;
+            const interactive=interactiveAgent(term);
+            if(interactive)snapshots.set(address,{address,pid,created_ms,labels,cwd,state:term.state,interactive});
             live.push({address,pid,created_ms,labels,cwd});
           }catch(e){errors.set(t.address,String(e));}
         }
+        this.agentSnapshots=snapshots;
         const [ps,ls]=await Promise.all([
           live.length?exec("ps",["-axo","pid=,ppid="],{timeout:3000}):{code:0,stdout:""},
           exec("lsof",["-nP","-iTCP","-sTCP:LISTEN","-Fpcn"],{timeout:3000})
@@ -464,7 +469,13 @@ export default class Forge extends View {
   openTask(t,space,cx){
     cx.spawn(async ()=>{
       try{
-        await this.inspectTask(t);
+        const term=await this.inspectTask(t);
+        if(t.interactive){
+          const fg=interactiveAgent(term);
+          if(!fg||fg.pid!==t.interactive.pid||fg.cwd!==t.interactive.cwd||fg.app!==t.interactive.app||
+            term.labels["herdr.space"]!==t.labels["herdr.space"])
+            throw Error("Foreground agent or workspace changed: "+t.address);
+        }
         const pane=panes().find(p=>p.terminal===t.address);
         if(pane){revealTab(pane.tab);run("pane.focus",{pane:pane.pane});return;}
         const local=spaces().find(s=>!s.machine && (space?s.id===space.id:s.active));
@@ -479,20 +490,24 @@ export default class Forge extends View {
     const info=this.listeners.get(t.address);
     const current=info && sameTask(t,info.term)?info:null;
     const ports=current?.ports.map(port=>":"+port).join(" ");
-    const title=t.labels.channel||t.cwd?.split("/").pop()||t.name||t.address;
+    const agent=!pane&&t.interactive;
+    const title=agent?.title||t.labels.channel||t.cwd?.split("/").pop()||t.name||t.address;
     const error=this.portErrors?.get(t.address);
     return h_flex().id("task-"+t.address).h(32).flex_none().items_center().gap(8).pl(14).pr(6)
       .bg(pane?.focused?"#19183d":"#080610").cursor_pointer().hover(e=>e.bg("#241442"))
-      .role("button").accessibility_label(title).tooltip([title,t.labels.task,t.address,t.cwd,ports,error].filter(Boolean).join(" / "))
-      .on_click((_,cx)=>this.openTask(current?.term??t,space,cx))
-      .child(txt(">_",violet)).child(name(title,pane?.focused?cyan:white))
-      .child(txt(error?"Unknown":ports||"TTY",error?pink:ports?cyan:dim).text_size(11));
+      .role("button").accessibility_label(title).tooltip([title,agent?.app,t.labels.task,t.address,agent?.cwd||t.cwd,ports,error].filter(Boolean).join(" / "))
+      .on_click((_,cx)=>this.openTask(agent?t:(current?.term??t),space,cx))
+      .child(txt(agent?"◈":">_",agent?cyan:violet)).child(name(title,pane?.focused?cyan:white))
+      .child(txt(agent?"Attach":error?"Unknown":ports||"TTY",agent?cyan:error?pink:ports?cyan:dim).text_size(11));
   }
   sidebar(){
     const all=panes(), f=focused(), places=spaces();
     const tasks=tagged(terminals());
     const byAddress=new Map(tasks.map(t=>[t.address,t]));
-    const groups=taskGroups(tasks,places,all);
+    const groups=taskGroups(tasks.map(t=>{
+      const snapshot=this.agentSnapshots.get(t.address);
+      return snapshot && !t.parent && sameTask(t,snapshot) ? {...t,pid:snapshot.pid,created_ms:snapshot.created_ms,interactive:snapshot.interactive} : t;
+    }),places,all);
     const scope=(all,cx)=>{this.showAll=all;cx.notify();};
     const root=base(v_flex()).px(9).pt(10).gap(4).track_focus(this.scopeFocus)
       .on_key_down((e,cx)=>{
@@ -506,7 +521,7 @@ export default class Forge extends View {
       .child(button("space","+",()=>run("space.new"),cyan).tooltip("New Space")));
     if(this.scanError)root.child(name(this.scanError,pink).flex_none().tooltip(this.scanError).text_size(11));
     const list=v_flex().id("tree").flex_1().min_h(0).overflow_y_scroll();
-    for(const s of this.showAll?places:activeSpaces(places,all,this.visits,Date.now())){
+    for(const s of this.showAll?places:activeSpaces(places,all,this.visits,Date.now(),groups)){
       const folded=this.fold.has(s.id);
       const ids=new Set(s.tabs.map(tab=>tab.id));
       const summary=branchSummary(s,all.filter(p=>ids.has(p.tab)),this.roots);
